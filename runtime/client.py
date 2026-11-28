@@ -1,9 +1,5 @@
-"""
-client.py — Official Ollama Python SDK client optimized for Qwen3-0.6B tool dispatch.
-"""
-
 import os
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 import ollama
 
 DEFAULT_HOST = os.environ.get("NANOHAT_OLLAMA_HOST", "http://127.0.0.1:11434")
@@ -25,7 +21,22 @@ class OllamaClient:
         top_k: int = 20,
         think: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """Send a chat completion request to Ollama with tools schema."""
+        """Send a chat completion request to Ollama.
+
+        Args:
+            messages: Conversation messages in Ollama chat format.
+            tools: Optional JSON tool schemas for function calling.
+            temperature: Sampling temperature.
+            top_p: Nucleus sampling threshold.
+            top_k: Top-k sampling limit.
+            think: Override Qwen3 thinking mode; defaults to `NANOHAT_THINK` when unset.
+
+        Returns:
+            Serialized Ollama response dictionary.
+
+        Raises:
+            RuntimeError: If the Ollama request fails.
+        """
         try:
             kwargs: Dict[str, Any] = {
                 "model": self.model,

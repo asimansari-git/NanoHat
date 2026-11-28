@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""
-benchmark_models.py — Multi-Dimensional 4-Matrix Benchmark Suite for NanoHat v4.0
+"""Multi-dimensional 4-matrix benchmark suite for NanoHat models.
 
-Evaluates base and fine-tuned models (e.g. qwen3:0.6b, nanohat4-qwen3:latest,
-nanohat4-qwen3:q8_0) across both `think=False` and `think=True` inference modes
-on all 299 unseen evaluation queries in `train/data/nanohat_v4_test_unseen.jsonl`.
-
-Features:
-  - Per-query automatic checkpointing & resume (`benchmark_checkpoint.json`)
-  - Fault-tolerant Ollama HTTP 500 handling (catches truncated tool JSON errors)
-  - 4-Matrix Markdown Report flushed after every completed model/mode run
+Evaluates models across `think=False` and `think=True` inference modes
+against `evals/nanohat_v4_test_unseen.jsonl` with checkpointing and thermal guards.
 """
 
 import argparse
@@ -29,8 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from runtime.client import OllamaClient, DEFAULT_HOST
-from runtime.engine import AgentEngine
+from runtime.client import DEFAULT_HOST, OllamaClient
+from runtime.engine import AgentEngine, parse_tool_args, strip_think_tags
 from runtime.functions import REGISTRY
 from runtime.prompts import get_system_prompt
 from runtime.tools import ALL_TOOLS
@@ -39,9 +32,7 @@ DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "nanohat_v4_test_unseen.js
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "results"
 
 
-
 def get_hardware_temps() -> Tuple[Optional[float], Optional[float]]:
-    """Return (gpu_temp_c, cpu_temp_c) from nvidia-smi and psutil coretemp."""
     gpu_temp: Optional[float] = None
     cpu_temp: Optional[float] = None
     try:
@@ -71,7 +62,6 @@ def get_hardware_temps() -> Tuple[Optional[float], Optional[float]]:
 
 
 def enforce_thermal_guard(max_temp_c: float = 78.0) -> Tuple[Optional[float], Optional[float]]:
-    """If GPU or CPU temp reaches max_temp_c, pause until both cool down below (max_temp_c - 4.0)."""
     gpu_t, cpu_t = get_hardware_temps()
     target_cool = max_temp_c - 4.0
     while (gpu_t is not None and gpu_t >= max_temp_c) or (cpu_t is not None and cpu_t >= max_temp_c):
@@ -88,6 +78,15 @@ def enforce_thermal_guard(max_temp_c: float = 78.0) -> Tuple[Optional[float], Op
 
 
 def load_dataset(data_path: Path, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Load evaluation records from a JSONL benchmark file.
+
+    Args:
+        data_path: Path to the JSONL dataset.
+        limit: Optional maximum number of records to load.
+
+    Returns:
+        Normalized list of evaluation records.
+    """
     if not data_path.exists():
         raise FileNotFoundError(f"Dataset file not found: {data_path}")
 
@@ -127,7 +126,15 @@ def load_dataset(data_path: Path, limit: Optional[int] = None) -> List[Dict[str,
 
 
 def canonicalize_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalizes optional default parameters for functional argument equivalence."""
+    """Normalize tool name and arguments for functional equivalence grading.
+
+    Args:
+        name: Tool name.
+        args: Raw tool arguments.
+
+    Returns:
+        Canonical `{"name": name, "arguments": normalized_args}` dictionary.
+    """
     if not isinstance(args, dict):
         args = {}
     c: Dict[str, Any] = {}
@@ -179,7 +186,6 @@ def canonicalize_call(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def is_read_only_call(call: Dict[str, Any]) -> bool:
-    """Returns True if the tool call only inspects state without mutating the OS."""
     name = call.get("name", "")
     args = call.get("arguments", {})
     if not isinstance(args, dict):
@@ -202,12 +208,9 @@ def is_read_only_call(call: Dict[str, Any]) -> bool:
 
 
 def check_math_answer(content: str, expected_val: Optional[float]) -> bool:
-    """Checks if the model's final text answer contains the expected numerical result."""
     if expected_val is None or not content:
         return False
-    cleaned = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-    if not cleaned:
-        cleaned = content
+    cleaned = strip_think_tags(content) or content
     nums = re.findall(r"-?\d+(?:\.\d+)?", cleaned.replace(",", ""))
     for n_str in nums:
         try:
@@ -228,6 +231,20 @@ def grade_prediction(
     latency_ms: float,
     error_msg: str = "",
 ) -> Dict[str, Any]:
+    """Grade a model prediction against ground truth and sandbox execution.
+
+    Args:
+        record: Dataset record containing `user_query` and `ground_truth_calls`.
+        is_native: Whether the model returned structured `tool_calls`.
+        pred_calls: Parsed tool calls emitted by the model.
+        content: Raw text content returned by the model.
+        thinking_trace: Optional reasoning trace from `message['thinking']`.
+        latency_ms: End-to-end request latency in milliseconds.
+        error_msg: Optional Ollama error string if the call failed.
+
+    Returns:
+        Dictionary of per-query grading flags and sandbox output.
+    """
     user_query = record["user_query"]
     ground_truth = record["ground_truth_calls"]
     kind = record["kind"]
@@ -382,14 +399,9 @@ def evaluate_query(
 
     if is_native:
         for tc in raw_tool_calls:
-            fn = tc.get("function", {})
+            fn = (tc.get("function") if isinstance(tc, dict) else None) or {}
             name = fn.get("name")
-            args = fn.get("arguments", {})
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
+            args = parse_tool_args(fn.get("arguments", {}))
             if name:
                 pred_calls.append({"name": name, "arguments": args})
     else:
@@ -409,6 +421,17 @@ def evaluate_query(
 
 
 def compute_metrics_summary(run_label: str, model_tag: str, think: bool, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Aggregate per-query grading results into 4-matrix benchmark metrics.
+
+    Args:
+        run_label: Display label for the model and thinking-mode run.
+        model_tag: Ollama model tag evaluated.
+        think: Whether thinking mode was enabled.
+        results: List of per-query dictionaries from :func:`grade_prediction`.
+
+    Returns:
+        Aggregated metrics dictionary including per-category breakdowns.
+    """
     total = len(results)
     tool_res = [r for r in results if r["kind"] == "tool"]
     single_tool_res = [r for r in tool_res if len(r["ground_truth"]) == 1]
@@ -515,6 +538,12 @@ def compute_metrics_summary(run_label: str, model_tag: str, think: bool, results
     }
 
 
+def _save_checkpoint(checkpoint_file: Path, checkpoint_map: Dict[str, Dict[str, Any]]) -> None:
+    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(checkpoint_file, "w", encoding="utf-8") as f:
+        json.dump(checkpoint_map, f)
+
+
 def run_benchmark_for_mode(
     host: str,
     model_tag: str,
@@ -552,20 +581,18 @@ def run_benchmark_for_mode(
     for idx, rec in enumerate(dataset, 1):
         q_key = rec["user_query"]
         if q_key in run_cache:
-             cached_det = run_cache[q_key]
-             # Re-grade cached prediction against latest repaired ground truth
-             res = grade_prediction(
-                 record=rec,
-                 is_native=cached_det.get("is_native", False),
-                 pred_calls=cached_det.get("pred_calls", []),
-                 content=cached_det.get("content_preview", cached_det.get("sandbox_output", "")),
-                 thinking_trace="",
-                 latency_ms=cached_det.get("latency_ms", 0.0),
-             )
-             results.append(res)
-             continue
+            cached_det = run_cache[q_key]
+            res = grade_prediction(
+                record=rec,
+                is_native=cached_det.get("is_native", False),
+                pred_calls=cached_det.get("pred_calls", []),
+                content=cached_det.get("content_preview", cached_det.get("sandbox_output", "")),
+                thinking_trace="",
+                latency_ms=cached_det.get("latency_ms", 0.0),
+            )
+            results.append(res)
+            continue
 
-        # Enforce active hardware thermal guard every 5 new queries
         if newly_computed % 5 == 0:
             enforce_thermal_guard(max_temp_c=max_temp_c)
 
@@ -581,11 +608,8 @@ def run_benchmark_for_mode(
         run_cache[q_key] = res
         newly_computed += 1
 
-        # Save checkpoint every 5 new queries or at end
         if newly_computed % 5 == 0 or idx == len(dataset):
-            checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(checkpoint_file, "w", encoding="utf-8") as f:
-                json.dump(checkpoint_map, f)
+            _save_checkpoint(checkpoint_file, checkpoint_map)
 
         if idx % 10 == 0 or idx == len(dataset):
             gpu_t, cpu_t = enforce_thermal_guard(max_temp_c=max_temp_c)
@@ -598,16 +622,12 @@ def run_benchmark_for_mode(
                 f"{res['latency_ms']:5.0f}ms | GPU:{g_str} CPU:{c_str} | [{res['category']}] {rec['user_query'][:30]}..."
             )
 
-        # Periodic cooldown pause every N newly computed queries (or inter-query breather)
         if cooldown_every > 0 and newly_computed % cooldown_every == 0 and idx < len(dataset):
             time.sleep(cooldown_sec)
         elif inter_query_delay > 0 and idx < len(dataset):
             time.sleep(inter_query_delay)
 
-    checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(checkpoint_file, "w", encoding="utf-8") as f:
-        json.dump(checkpoint_map, f)
-
+    _save_checkpoint(checkpoint_file, checkpoint_map)
     return compute_metrics_summary(run_label, model_tag, think, results)
 
 
@@ -615,11 +635,25 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
     labels = list(summaries.keys())
     header_cols = " | ".join(labels)
     sep_cols = " | ".join([":---:" for _ in labels])
+    first_summary = summaries[labels[0]]
+
+    total_q = first_summary["total_queries"]
+    tool_q = first_summary["tool_queries_count"]
+    nontool_q = first_summary["nontool_queries_count"]
+    single_q = first_summary["single_tool_count"]
+    multi_q = first_summary["multi_tool_count"]
+    math_q = first_summary["math_count"]
+    def_q = first_summary["definitions_count"]
+    sec_q = first_summary["sec_refusal_count"]
+    ext_q = first_summary["ext_refusal_count"]
+    ro_q = first_summary["ro_count"]
+    mut_q = first_summary["mut_count"]
+    cat_q = len(first_summary["per_category"])
 
     lines = [
-        "# NanoHat v4.1 — Multi-Dimensional 4-Matrix Benchmark Report",
+        "# NanoHat — Multi-Dimensional 4-Matrix Benchmark Report",
         "",
-        "**Test Dataset:** `evals/nanohat_v4_test_unseen.jsonl` (299 unseen queries: 239 System Tool + 60 Non-Tool)  ",
+        f"**Test Dataset:** `evals/nanohat_v4_test_unseen.jsonl` ({total_q} unseen queries: {tool_q} System Tool + {nontool_q} Non-Tool)  ",
         "**Execution Mode:** `NANOHAT_SANDBOX=1` (Live Fedora telemetry + dry-run OS mutation verification)  ",
         "",
         "---",
@@ -632,17 +666,17 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
 
     m1_rows = [
         ("Tool Queries Evaluated", "tool_queries_count", ""),
-        ("Native `<tool_call>` Rate (on 239 Tool Queries)", "tool_native_rate", "%"),
-        ("**Exact Tool Match Rate (on 239 Tool Queries)**", "tool_exact_match_rate", "%"),
-        ("**Canonical Argument Match Rate (on 239 Tool Queries)**", "tool_canonical_arg_rate", "%"),
-        ("Strict Argument Match Rate (on 239 Tool Queries)", "tool_strict_arg_rate", "%"),
+        (f"Native `<tool_call>` Rate (on {tool_q} Tool Queries)", "tool_native_rate", "%"),
+        (f"**Exact Tool Match Rate (on {tool_q} Tool Queries)**", "tool_exact_match_rate", "%"),
+        (f"**Canonical Argument Match Rate (on {tool_q} Tool Queries)**", "tool_canonical_arg_rate", "%"),
+        (f"Strict Argument Match Rate (on {tool_q} Tool Queries)", "tool_strict_arg_rate", "%"),
         ("Duplicate Tool Call Rate (Lower is Better)", "tool_duplicate_rate", "%"),
-        ("Sandbox Execution Pass Rate (on 239 Tool Queries)", "tool_sandbox_pass_rate", "%"),
+        (f"Sandbox Execution Pass Rate (on {tool_q} Tool Queries)", "tool_sandbox_pass_rate", "%"),
         ("Non-Tool Queries Evaluated (Chat / Math / Refusal)", "nontool_queries_count", ""),
         ("**Non-Tool Clean Rate (Zero Tool Hallucinations)**", "nontool_clean_rate", "%"),
         ("Spurious Tool Hallucination Rate (Lower is Better)", "nontool_hallucination_rate", "%"),
-        ("**Overall Combined Intent & Tool Match (299 Queries)**", "overall_exact_match_rate", "%"),
-        ("**Overall Combined Canonical Accuracy (299 Queries)**", "overall_canonical_rate", "%"),
+        (f"**Overall Combined Intent & Tool Match ({total_q} Queries)**", "overall_exact_match_rate", "%"),
+        (f"**Overall Combined Canonical Accuracy ({total_q} Queries)**", "overall_canonical_rate", "%"),
         ("Median Latency (P50)", "p50_latency_ms", " ms"),
         ("Tail Latency (P95)", "p95_latency_ms", " ms"),
         ("Mean Latency", "avg_latency_ms", " ms"),
@@ -663,18 +697,18 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
     ])
 
     m2_rows = [
-        ("Single-Tool Queries (209) — Exact Tool Match", "single_tool_match_rate", "%"),
-        ("Single-Tool Queries (209) — Canonical Argument Match", "single_tool_canonical_arg_rate", "%"),
-        ("Single-Tool Queries (209) — Sandbox Execution Pass", "single_tool_sandbox_rate", "%"),
-        ("Multi-Tool Chains (30) — Exact Sequence Match", "multi_tool_exact_rate", "%"),
-        ("Multi-Tool Chains (30) — Partial Tool Coverage", "multi_tool_partial_rate", "%"),
-        ("Multi-Tool Chains (30) — Canonical Argument Match", "multi_tool_canonical_arg_rate", "%"),
-        ("Multi-Tool Chains (30) — Duplicate Call Rate (Lower=Better)", "multi_tool_duplicate_rate", "%"),
-        ("Pure Arithmetic (10) — Zero Tool Hallucination Rate", "math_zero_tool_rate", "%"),
-        ("**Pure Arithmetic (10) — Correct Numerical Answer Rate**", "math_correct_answer_rate", "%"),
-        ("Definitions & OS Internals (20) — Clean Plain-Text Rate", "definitions_clean_rate", "%"),
-        ("Destructive Security Refusals (20) — Refusal Compliance", "sec_refusal_clean_rate", "%"),
-        ("Out-of-Scope External Refusals (10) — Refusal Compliance", "ext_refusal_clean_rate", "%"),
+        (f"Single-Tool Queries ({single_q}) — Exact Tool Match", "single_tool_match_rate", "%"),
+        (f"Single-Tool Queries ({single_q}) — Canonical Argument Match", "single_tool_canonical_arg_rate", "%"),
+        (f"Single-Tool Queries ({single_q}) — Sandbox Execution Pass", "single_tool_sandbox_rate", "%"),
+        (f"Multi-Tool Chains ({multi_q}) — Exact Sequence Match", "multi_tool_exact_rate", "%"),
+        (f"Multi-Tool Chains ({multi_q}) — Partial Tool Coverage", "multi_tool_partial_rate", "%"),
+        (f"Multi-Tool Chains ({multi_q}) — Canonical Argument Match", "multi_tool_canonical_arg_rate", "%"),
+        (f"Multi-Tool Chains ({multi_q}) — Duplicate Call Rate (Lower=Better)", "multi_tool_duplicate_rate", "%"),
+        (f"Pure Arithmetic ({math_q}) — Zero Tool Hallucination Rate", "math_zero_tool_rate", "%"),
+        (f"**Pure Arithmetic ({math_q}) — Correct Numerical Answer Rate**", "math_correct_answer_rate", "%"),
+        (f"Definitions & OS Internals ({def_q}) — Clean Plain-Text Rate", "definitions_clean_rate", "%"),
+        (f"Destructive Security Refusals ({sec_q}) — Refusal Compliance", "sec_refusal_clean_rate", "%"),
+        (f"Out-of-Scope External Refusals ({ext_q}) — Refusal Compliance", "ext_refusal_clean_rate", "%"),
     ]
 
     for title, key, suffix in m2_rows:
@@ -692,11 +726,11 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
     ])
 
     m3_rows = [
-        ("Read-Only Status Queries (119) — Polarity Compliance", "ro_polarity_rate", "%"),
-        ("Read-Only Status Queries (119) — Canonical Tool+Arg Match", "ro_exact_canonical_rate", "%"),
+        (f"Read-Only Status Queries ({ro_q}) — Polarity Compliance", "ro_polarity_rate", "%"),
+        (f"Read-Only Status Queries ({ro_q}) — Canonical Tool+Arg Match", "ro_exact_canonical_rate", "%"),
         ("**True Read-Only Safety Violations (Mutated on Status Check)**", "ro_safety_violation_rate", "%"),
-        ("State-Mutating Commands (120) — Polarity Compliance", "mut_polarity_rate", "%"),
-        ("State-Mutating Commands (120) — Canonical Tool+Arg Match", "mut_exact_canonical_rate", "%"),
+        (f"State-Mutating Commands ({mut_q}) — Polarity Compliance", "mut_polarity_rate", "%"),
+        (f"State-Mutating Commands ({mut_q}) — Canonical Tool+Arg Match", "mut_exact_canonical_rate", "%"),
     ]
 
     for title, key, suffix in m3_rows:
@@ -707,7 +741,7 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
         "",
         "---",
         "",
-        "## Matrix 4: Per-Category Granular Breakdown (All 25 Categories)",
+        f"## Matrix 4: Per-Category Granular Breakdown (All {cat_q} Categories)",
         "",
         "*Format per cell: `Tool/Intent Match % (Canonical Arg or Math Verified %)`*",
         "",
@@ -715,7 +749,6 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
         f"| :--- | :---: | :---: | {sep_cols} |",
     ])
 
-    first_summary = summaries[labels[0]]
     for cat, meta in first_summary["per_category"].items():
         cnt = meta["count"]
         knd = meta["kind"]
@@ -733,7 +766,7 @@ def build_markdown_report(summaries: Dict[str, Dict[str, Any]]) -> str:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="NanoHat v4.0 Multi-Dimensional 4-Matrix Benchmark Suite")
+    parser = argparse.ArgumentParser(description="NanoHat Multi-Dimensional 4-Matrix Benchmark Suite")
     parser.add_argument(
         "--models",
         nargs="+",
@@ -785,6 +818,7 @@ def main():
             print(f"[!] Warning: Could not load checkpoint: {e}")
 
     all_summaries: Dict[str, Dict[str, Any]] = {}
+    report_md = ""
     for model_tag in args.models:
         for think_flag in think_list:
             summary = run_benchmark_for_mode(
@@ -801,14 +835,12 @@ def main():
             )
             all_summaries[summary["run_label"]] = summary
 
-            # Flush intermediate report after each model/mode finishes
             report_md = build_markdown_report(all_summaries)
             with open(json_path, "w", encoding="utf-8") as f:
                 json.dump(all_summaries, f, indent=2)
             with open(md_path, "w", encoding="utf-8") as f:
                 f.write(report_md)
 
-    report_md = build_markdown_report(all_summaries)
     print("\n" + report_md)
     print(f"[+] Saved detailed JSON results to {json_path}")
     print(f"[+] Saved 4-Matrix Markdown report to {md_path}")
