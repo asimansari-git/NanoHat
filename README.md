@@ -1,6 +1,5 @@
 # NanoHat: Linux Fedora OS Agent
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23618505.svg)](https://doi.org/10.5281/zenodo.23618505)
 
 > *"Local-first, on-demand system control with zero cloud dependencies and verifiable safety."*
 
@@ -176,27 +175,6 @@ nanohat -v "Check battery charge"
 * **Allowlisted Daemon Recovery:** Service restarts are restricted strictly to safe user-space services (`pipewire`, `pipewire-pulse`, `wireplumber`, `xdg-desktop-portal`, `xdg-desktop-portal-gnome`, `ollama`).
 * **100% Tool Sandbox Coverage:** Run with `--sandbox` (`NANOHAT_SANDBOX=1`) to perform live hardware telemetry reads while safely simulating all state-mutating actions across 100% of the tool catalog, preventing accidental OS modifications during testing or evaluation.
 * **100% Offline Privacy:** Executes entirely on `http://127.0.0.1:11434` with zero telemetry, zero analytics, and zero external network access.
-
----
-
-## 📜 Citation
-
-If you use NanoHat or the NanoHat-0.6B models in your research, please cite our preprint:
-
-```bibtex
-@article{ansari2026nanohat,
-  title={NanoHat: Polarity-Safe Reinforcement Fine-Tuning and Execution-Grounded Alignment for Sub-1B Local Linux OS Agents},
-  author={Ansari, Asim},
-  year={2026},
-  journal={Zenodo Preprint},
-  doi={10.5281/zenodo.23618505},
-  url={https://doi.org/10.5281/zenodo.23618505}
-}
-```
-
-```text
-Ansari, A. (2026). NanoHat: Polarity-Safe Reinforcement Fine-Tuning and Execution-Grounded Alignment for Sub-1B Local Linux OS Agents. Zenodo. https://doi.org/10.5281/zenodo.23618505
-```
 
 ---
 
