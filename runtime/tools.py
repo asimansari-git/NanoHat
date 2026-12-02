@@ -1,6 +1,23 @@
-"""
-tools.py - 10-tool Fedora Workstation onboarding catalog with strict JSON schemas.
-"""
+def _radio_tool_schema(name: str, description: str) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "enum": ["status", "on", "off", "toggle"],
+                        "description": "'status' to check if enabled; 'on' to enable; 'off' to disable; 'toggle' to flip.",
+                    }
+                },
+                "required": ["state"],
+            },
+        },
+    }
+
 
 SYSTEM_HEALTH_TOOL = {
     "type": "function",
@@ -45,43 +62,15 @@ POWER_PROFILE_TOOL = {
     }
 }
 
-TOGGLE_WIFI_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "toggle_wifi",
-        "description": "Inspect or toggle Wi-Fi radio status via NetworkManager. Use state='status' for questions.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "state": {
-                    "type": "string",
-                    "enum": ["status", "on", "off", "toggle"],
-                    "description": "'status' to check if enabled; 'on' to enable; 'off' to disable; 'toggle' to flip."
-                }
-            },
-            "required": ["state"]
-        }
-    }
-}
+TOGGLE_WIFI_TOOL = _radio_tool_schema(
+    "toggle_wifi",
+    "Inspect or toggle Wi-Fi radio status via NetworkManager. Use state='status' for questions.",
+)
 
-TOGGLE_BLUETOOTH_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "toggle_bluetooth",
-        "description": "Inspect or toggle Bluetooth adapter power via BlueZ. Use state='status' for questions.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "state": {
-                    "type": "string",
-                    "enum": ["status", "on", "off", "toggle"],
-                    "description": "'status' to check if enabled; 'on' to enable; 'off' to disable; 'toggle' to flip."
-                }
-            },
-            "required": ["state"]
-        }
-    }
-}
+TOGGLE_BLUETOOTH_TOOL = _radio_tool_schema(
+    "toggle_bluetooth",
+    "Inspect or toggle Bluetooth adapter power via BlueZ. Use state='status' for questions.",
+)
 
 SERVICE_STATUS_TOOL = {
     "type": "function",

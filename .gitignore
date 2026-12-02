@@ -33,35 +33,8 @@ dist/
 *.egg-info/
 *.egg
 
-# Data & Batches (Generated artifacts)
-dataset/raw_batches/*.json
-!dataset/raw_batches/.gitkeep
-dataset/validated/*.json
-!dataset/validated/.gitkeep
-
-# Model Adapters & Checkpoints
-training/adapter_output/
-training/adapter_unsloth/
-training/merged_model/
-*.safetensors
-*.bin
-*.gguf
-*.pt
-*.pth
-checkpoint-*/
-wandb/
-
-# Local User Memory & Screenshots
-~/.config/smollm2-fedora-agent/
-screenshot.png
-/tmp/screenshot.png
-
 # Logs & Temporary Files
 *.log
-grounding/*.json
-chaos_results.json
-gen_z_test_results.json
-reports_data.json
 evals/results/
 evals/*checkpoint*.json
 dataset/

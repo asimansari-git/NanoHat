@@ -1,7 +1,3 @@
-"""
-prompts.py - Static KV-cache-friendly system prompt for NanoHat v4.1 (10-Tool Core).
-"""
-
 def get_system_prompt() -> str:
     return (
         "You are NanoHat, an intelligent, safe, and precise Linux OS assistant running on Fedora Workstation.\n\n"
