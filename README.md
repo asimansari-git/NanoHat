@@ -177,26 +177,5 @@ nanohat -v "Check battery charge"
 
 ---
 
-## 📜 Citation
-
-If you use NanoHat or the NanoHat-0.6B models in your research, please cite our preprint:
-
-```bibtex
-@article{ansari2026nanohat,
-  title={NanoHat: Polarity-Safe Reinforcement Fine-Tuning and Execution-Grounded Alignment for Sub-1B Local Linux OS Agents},
-  author={Ansari, Asim},
-  year={2026},
-  journal={Zenodo Preprint},
-  doi={10.5281/zenodo.23618505},
-  url={https://doi.org/10.5281/zenodo.23618505}
-}
-```
-
-```text
-Ansari, A. (2026). NanoHat: Polarity-Safe Reinforcement Fine-Tuning and Execution-Grounded Alignment for Sub-1B Local Linux OS Agents. Zenodo. https://doi.org/10.5281/zenodo.23618505
-```
-
----
-
 ## 📄 License
 Licensed under the [Apache License, Version 2.0](LICENSE).
