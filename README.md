@@ -1,6 +1,5 @@
 # NanoHat: Linux Fedora OS Agent
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23618505.svg)](https://doi.org/10.5281/zenodo.23618505)
 
 > *"Local-first, on-demand system control with zero cloud dependencies and verifiable safety."*
 
