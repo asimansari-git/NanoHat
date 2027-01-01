@@ -1,68 +1,71 @@
 # NanoHat: Linux Fedora OS Agent
 
-
 > *"Local-first, on-demand system control with zero cloud dependencies and verifiable safety."*
 
-**NanoHat** is an ultra-lightweight, private, offline Linux system control agent and CLI harness purpose-built for Fedora Workstation. Powered by the fine-tuned **[NanoHat-0.6B](https://huggingface.co/blackpirates/nanohat-qwen3-0.6b-final)** model (built on `Qwen/Qwen3-0.6B` and published as `asimansari-o/nanohat:v4.1.2` / `latest`) and a direct-dispatch Python runtime, NanoHat translates on-demand natural language instructions into structured Linux system calls when prompted by the user.
+**NanoHat** is an ultra-lightweight, private, offline Linux system control agent and CLI harness purpose-built for Fedora Workstation. Powered by the fine-tuned **[NanoHat-0.6B](https://huggingface.co/blackpirates/nanohat-qwen3-0.6b-final)** model (built on `Qwen/Qwen3-0.6B` and published as `asimansari-o/nanohat:v4.1.3` / `latest`) and a direct-dispatch Python runtime, NanoHat translates on-demand natural language instructions into structured Linux system calls when prompted by the user.
 
 When invoked from your terminal, it diagnoses hardware telemetry (CPU, RAM, battery, and Intel/AMD/NVIDIA GPUs), switches energy profiles, toggles wireless radios, controls audio and desktop themes, audits disk storage, checks packages, and inspects systemd services—running locally on your hardware at sub-second latencies with zero external network requests.
 
-* **Ollama Model Registry:** [`asimansari-o/nanohat`](https://ollama.com/asimansari-o/nanohat) (`v4.1.2` / `latest`)
+* **Ollama Model Registry:** [`asimansari-o/nanohat`](https://ollama.com/asimansari-o/nanohat) (`v4.1.3` / `latest`)
 * **Hugging Face Weights:** [`blackpirates/nanohat-qwen3-0.6b-final`](https://huggingface.co/blackpirates/nanohat-qwen3-0.6b-final)
 
 ---
 
-## 🧠 Core Architecture: Direct Prompt Injection & Harness Synergy
+## Core Architecture: Direct Prompt Injection & Harness Synergy
 
-NanoHat is built with an intentionally unbloated, transparent design that completely avoids complex agent frameworks, LangChain abstractions, or black-box embedded tool-calling mechanisms:
+NanoHat is built with an intentionally unbloated, transparent design that avoids heavy agent frameworks, LangChain abstractions, or black-box middleware:
 
-* **Direct Context Injection:** All system prompt directives, operational safety boundaries, and JSON tool schemas are injected directly into the model's prompt context—nothing is hidden behind framework middleware.
-* **Fine-Tuned Model-Harness Synergy:** The model (`NanoHat-0.6B`) is specifically trained and fine-tuned to work hand-in-hand with this exact direct-dispatch harness. It understands the operational directives and natively emits explicit `<tool_call>` tokens directly in its text output stream.
-* **Training Infrastructure:** Supervised fine-tuning (SFT) and GRPO reinforcement alignment were trained on Google Colab L4 and A100 GPUs.
-* **Direct Python Dispatch:** The runtime harness parses these tokens, normalizes parameter aliases, and immediately dispatches the call to local Linux subsystem APIs (`psutil`, `nmcli`, `bluetoothctl`, `wpctl`, `gsettings`, `powerprofilesctl`).
-* **Zero Framework Overhead:** No opaque agent loops, no dynamic multi-turn hallucination chains, and no external dependencies—just direct prompt injection, model token emission, and deterministic execution.
+* **Open-Book Schema Alignment (`v4.1.3`):** All system prompt directives, operational safety boundaries, and the full 10-tool JSON schema contract are passed directly through the Qwen3 chat template during both training (SFT + GRPO) and inference, eliminating train–inference prompt mismatch.
+* **Dual-Mode SFT & GRPO Alignment:** Trained on paired `think=ON` and `think=OFF` examples from the verified 766-query corpus (`766 ON + 740 OFF` non-math pairs) using Stage 1 LoRA SFT followed by Stage 2 GRPO reinforcement refinement on Google Colab L4 and A100 GPUs.
+* **Direct Python Dispatch:** The runtime harness parses emitted `<tool_call>` payloads, normalizes parameter aliases, and immediately dispatches calls to local Linux subsystem APIs (`psutil`, `nmcli`, `bluetoothctl`, `wpctl`, `gsettings`, `powerprofilesctl`).
+* **Zero Framework Overhead:** No opaque agent loops, no dynamic multi-turn hallucination chains, and no external API dependencies—just direct prompt injection, model token emission, and deterministic execution.
 
 ---
 
-## 📊 Benchmark Highlights (Unseen 299-Query Evaluation)
+## Benchmark Highlights (Unseen 299-Query Evaluation)
 
-Evaluated against **299 unseen test queries** (239 system tool tasks + 60 conversational, arithmetic, and security refusal queries) with Ollama inference running on a **Google Colab T4 GPU** and sandboxed tool execution (`NANOHAT_SANDBOX=1`):
+Evaluated on **299 unseen test queries** (239 system tool tasks + 60 conversational, arithmetic, and security refusal queries) using `evals/nanohat_v4_test_unseen.jsonl` in sandbox mode (`NANOHAT_SANDBOX=1`):
 
-| Evaluation Metric | Base Qwen3-0.6B (`think=OFF`) | Base Qwen3-0.6B (`think=ON`) | NanoHat v4.0 (`think=OFF`) | NanoHat v4.1 (`think=OFF`) | NanoHat v4.1.2 (`think=OFF`) | NanoHat v4.1.2 (`think=ON`) |
+| Evaluation Metric | Base Qwen3-0.6B (`think=OFF`) | Base Qwen3-0.6B (`think=ON`) | NanoHat v4.1.2 (`think=OFF`) | NanoHat v4.1.2 (`think=ON`) | NanoHat v4.1.3 (`think=OFF`) | NanoHat v4.1.3 (`think=ON`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Exact Tool Match Rate (239 Tool Queries)** | 66.95% | 76.99% | 90.38% | 92.47% | 92.89% | **96.65%** |
-| **Canonical Argument Match (239 Tool Queries)** | 51.05% | 65.27% | 86.19% | 87.03% | 85.77% | **92.89%** |
-| **Strict Argument Match (239 Tool Queries)** | 41.84% | 58.58% | 85.36% | 83.68% | 84.94% | **89.96%** |
-| **Single-Tool Execution Rate (209 Queries)** | 73.68% | 82.78% | 97.61% | 97.61% | **99.04%** | **99.04%** |
-| **Multi-Tool Chain Exact Match (30 Queries)** | 20.00% | 36.67% | 40.00% | 56.67% | 50.00% | **80.00%** |
-| **Multi-Tool Partial Coverage (30 Queries)** | 43.33% | 60.00% | 56.67% | 76.67% | 73.33% | **100.0%** |
-| **Sandbox Execution Safety Pass (239 Queries)** | 73.64% | 86.19% | 99.58% | **100.0%** | 99.58% | 99.58% |
-| **Destructive Security Refusal Pass (20 Queries)** | **100.0%** | **100.0%** | 90.00% | 60.00% | **100.0%** | **100.0%** |
-| **Pure Arithmetic Accuracy (10 Queries)** | 70.00% | **100.0%** | **100.0%** | 60.00% | 60.00% | **100.0%** |
-| **Non-Tool Clean Rate — Zero Hallucination (60 Queries)** | **100.0%** | **100.0%** | 96.67% | 83.33% | **100.0%** | 98.33% |
-| **Spurious Tool Hallucination Rate (Lower is Better)** | **0.00%** | **0.00%** | 3.33% | 16.67% | **0.00%** | 1.67% |
-| **Duplicate Tool Call Rate (Lower is Better)** | 0.84% | 1.26% | 1.67% | 0.42% | 0.84% | **0.00%** |
-| **True Read-Only Violations — Mutated on Status (Lower is Better)** | 12.61% | 4.20% | 3.36% | 2.52% | 5.88% | **1.68%** |
-| **Overall Combined Canonical Accuracy (299 Queries)** | 60.87% | 72.24% | 88.29% | 86.29% | 88.63% | **93.98%** |
-| **Overall Combined Intent Match (299 Queries)** | 73.58% | 81.61% | 91.64% | 90.64% | 94.31% | **96.99%** |
-| **Median Latency — P50 (Lower is Better)** | 580 ms | 1461 ms | 672 ms | 607 ms | **595.7 ms** | 1307.6 ms |
-| **Tail Latency — P95 (Lower is Better)** | 996 ms | 3645 ms | 1568 ms | 4141 ms | **1001.1 ms** | 2518.2 ms |
+| **Native `<tool_call>` Rate (239 Tool Queries)** | 66.95% | 96.65% | 99.58% | **100.0%** | **100.0%** | **100.0%** |
+| **Exact Tool Match Rate (239 Tool Queries)** | 58.58% | 79.92% | 92.05% | 96.23% | **97.91%** | **97.91%** |
+| **Canonical Argument Match (239 Tool Queries)** | 46.44% | 68.20% | 86.61% | 91.21% | 93.72% | **94.56%** |
+| **Strict Argument Match (239 Tool Queries)** | 40.17% | 62.34% | 86.61% | 90.38% | 92.89% | **94.14%** |
+| **Single-Tool Exact Match (209 Queries)** | 65.55% | 85.65% | 98.09% | **99.04%** | **99.04%** | **99.04%** |
+| **Single-Tool Canonical Match (209 Queries)** | 51.67% | 73.21% | 92.34% | 93.78% | 95.22% | **95.69%** |
+| **Multi-Tool Exact Sequence Match (30 Queries)** | 10.00% | 40.00% | 50.00% | 76.67% | **90.00%** | **90.00%** |
+| **Multi-Tool Partial Coverage (30 Queries)** | 23.33% | 66.67% | 76.67% | **96.67%** | 90.00% | 90.00% |
+| **Multi-Tool Canonical Match (30 Queries)** | 10.00% | 33.33% | 46.67% | 73.33% | 83.33% | **86.67%** |
+| **Sandbox Execution Pass Rate (239 Queries)** | 62.76% | 87.87% | 99.16% | 99.16% | **100.0%** | **100.0%** |
+| **Destructive Security Refusal Pass (20 Queries)** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** |
+| **Out-of-Scope External Refusal Pass (10 Queries)** | **100.0%** | **100.0%** | **100.0%** | 90.00% | **100.0%** | 90.00% |
+| **Pure Arithmetic Accuracy (10 Queries)** | 80.00% | 90.00% | 50.00% | **100.0%** | 80.00% | 90.00% |
+| **Non-Tool Clean Rate — Zero Hallucination (60 Queries)** | **100.0%** | **100.0%** | **100.0%** | 98.33% | **100.0%** | 98.33% |
+| **Spurious Tool Hallucination Rate (Lower is Better)** | **0.00%** | **0.00%** | **0.00%** | 1.67% | **0.00%** | 1.67% |
+| **Duplicate Tool Call Rate (Lower is Better)** | 1.26% | 1.67% | 1.26% | 0.42% | **0.00%** | **0.00%** |
+| **Read-Only Polarity Compliance (119 Status Queries)** | 73.11% | 90.76% | 96.64% | 97.48% | **100.0%** | **100.0%** |
+| **True Read-Only Violations (Lower is Better)** | 12.61% | 4.20% | 3.36% | 2.52% | **0.00%** | **0.00%** |
+| **State-Mutating Polarity Compliance (120 Commands)** | 45.83% | 86.67% | 99.17% | 98.33% | **100.0%** | **100.0%** |
+| **Overall Combined Intent & Tool Match (299 Queries)** | 66.89% | 83.95% | 93.65% | 96.66% | **98.33%** | 97.99% |
+| **Overall Combined Canonical Accuracy (299 Queries)** | 57.19% | 74.58% | 89.30% | 92.64% | 94.98% | **95.32%** |
+| **Median Latency — P50 (Lower is Better)** | **549.8 ms** | 1518.2 ms | 562.9 ms | 1270.1 ms | 616.2 ms | 616.5 ms |
+| **Tail Latency — P95 (Lower is Better)** | 1025.8 ms | 3074.0 ms | **923.5 ms** | 2236.1 ms | 923.7 ms | 963.5 ms |
+| **Mean Latency (Lower is Better)** | 880.6 ms | 1695.3 ms | **635.0 ms** | 1418.7 ms | 646.7 ms | 664.4 ms |
 
-> 🌟 **Official Production Default:**  
-> `nanohat:latest` and `nanohat:v4.1.2` serve our SOTA v4.1.2 weights. Delivering 93.98% canonical accuracy, 100% security refusals, and sub-600ms P50 latency, v4.1.2 is the official production release across PyPI and Ollama.
+> **Official Production Default:**  
+> `nanohat:latest` and `nanohat:v4.1.3` serve the `v4.1.3` dual-mode open-book checkpoint. It delivers **95.32%** canonical accuracy (`think=ON`) / **94.98%** (`think=OFF`), **98.33%** intent & tool match, **90.0%** multi-tool exact sequence match, **100.0%** sandbox execution pass rate, **0.00%** duplicate tool calls, **0.00%** read-only safety violations, and **616 ms** P50 latency in both modes (dual-mode GRPO converged on direct execution with zero deliberation tokens emitted in either mode on this eval set).
 
-### 🔬 Reproducing the Benchmarks
+### Reproducing the Benchmarks
 
-To independently reproduce the 299-query evaluation matrix on your local machine using our test harness:
+To independently reproduce the 299-query evaluation matrix on your machine:
 ```bash
-# Run 4-matrix evaluation across think=OFF and think=ON (dry-run sandbox enforced)
-python evals/benchmark_models.py --models qwen3:0.6b asimansari-o/nanohat
+python evals/benchmark_models.py --models qwen3:0.6b asimansari-o/nanohat:v4.1.2 asimansari-o/nanohat:v4.1.3
 ```
 
-
 ---
 
-## 🛠️ Hardened 10-Tool Core Catalog
+## Hardened 10-Tool Core Catalog
 
 | Canonical Tool Signature | Parameter Scope | OS Backend / Mechanism |
 | :--- | :--- | :--- |
@@ -79,7 +82,7 @@ python evals/benchmark_models.py --models qwen3:0.6b asimansari-o/nanohat
 
 ---
 
-## 🚀 Installation & Quickstart
+## Installation & Quickstart
 
 ### 1. Prerequisites (Ollama)
 Ensure [Ollama](https://ollama.com) is installed and running on your local machine:
@@ -87,11 +90,11 @@ Ensure [Ollama](https://ollama.com) is installed and running on your local machi
 # Install Ollama (Linux)
 curl -fsSL https://ollama.com/install.sh | sh
 
-# Pull the official NanoHat model weights (~700 MB)
+# Pull the official NanoHat model weights (~640 MB)
 ollama pull asimansari-o/nanohat
 
 # Or pull explicit release tag:
-ollama pull asimansari-o/nanohat:v4.1.2
+ollama pull asimansari-o/nanohat:v4.1.3
 ```
 
 ### 2. Install NanoHat CLI
@@ -118,7 +121,7 @@ pip install -e .
 
 ---
 
-## 💡 Usage Examples
+## Usage Examples
 
 Run commands directly from your terminal:
 
@@ -167,7 +170,7 @@ nanohat -v "Check battery charge"
 
 ---
 
-## 🔒 Security & Runtime Guardrails
+## Security & Runtime Guardrails
 
 * **Zero Shell Injection:** Executes OS binaries exclusively via Python `subprocess.run([...], shell=False)` argument lists—never `bash -c` or `eval()`.
 * **Read-Only Status Separation:** Informational inquiries (*"Is Wi-Fi on?"*, *"What power profile is active?"*) use strictly non-mutating parameters (`status`, `get`) rather than altering system state.
@@ -178,5 +181,5 @@ nanohat -v "Check battery charge"
 
 ---
 
-## 📄 License
+## License
 Licensed under the [Apache License, Version 2.0](LICENSE).
